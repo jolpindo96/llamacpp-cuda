@@ -10,6 +10,14 @@ on:
         description: 'llama.cpp commit/tag to pin (e.g. a30273376)'
         required: true
         type: string
+      variant:
+        description: 'Base image variant (default: CUDA 13.4.2 on Ubuntu 24.04)'
+        required: false
+        type: choice
+        options:
+          - default
+          - cuda13.5-u2604
+        default: default
       push_latest:
         description: 'Also tag this image :latest'
         required: false
@@ -38,6 +46,8 @@ jobs:
 
       - name: Resolve LLAMA_REF and image name
         id: vars
+        env:
+          BUILD_VARIANT: ${{ inputs.variant }}
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
@@ -46,6 +56,22 @@ jobs:
             REF="${GITHUB_REF_NAME#llama-}"       # llama-a30273376 -> a30273376
           fi
           [ -n "$REF" ] || { echo "could not resolve LLAMA_REF"; exit 1; }
+          case "${BUILD_VARIANT:-default}" in
+            default)
+              CUDA_VERSION="$(sed -n 's/^ARG CUDA_VERSION=//p' Dockerfile)"
+              UBUNTU="$(sed -n 's/^ARG UBUNTU=//p' Dockerfile)"
+              VARIANT_SUFFIX=""
+              ;;
+            cuda13.5-u2604)
+              CUDA_VERSION="13.5.1"
+              UBUNTU="26.04"
+              VARIANT_SUFFIX="-cuda13.5-u2604"
+              ;;
+            *)
+              echo "Unknown image variant: $BUILD_VARIANT"
+              exit 1
+              ;;
+          esac
           # Same pin, changed image (e.g. a build-flag fix): a new tag rather than an
           # overwrite, so every number measured on the old tag keeps pointing at the
           # same bytes and a host that cached the old image cannot keep serving it.
@@ -56,12 +82,14 @@ jobs:
             *[!a-z0-9.]*) echo "image_rev must match [a-z0-9.]+, got '$IMAGE_REV'"; exit 1 ;;
             *)            REV_SUFFIX="-${IMAGE_REV}" ;;
           esac
-          TAG="${REF}${REV_SUFFIX}"
+          TAG="${REF}${VARIANT_SUFFIX}${REV_SUFFIX}"
           OWNER="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
           echo "ref=$REF"                           >> "$GITHUB_OUTPUT"
           echo "tag=$TAG"                           >> "$GITHUB_OUTPUT"
           echo "image=ghcr.io/$OWNER/llamacpp-cuda" >> "$GITHUB_OUTPUT"
-          echo "Pinning llama.cpp @ $REF -> ghcr.io/$OWNER/llamacpp-cuda:$TAG"
+          echo "cuda_version=$CUDA_VERSION"         >> "$GITHUB_OUTPUT"
+          echo "ubuntu=$UBUNTU"                     >> "$GITHUB_OUTPUT"
+          echo "Pinning llama.cpp @ $REF | CUDA $CUDA_VERSION | Ubuntu $UBUNTU -> ghcr.io/$OWNER/llamacpp-cuda:$TAG"
 
       # nvidia/cuda devel is ~6GB and the CUDA build tree (five SM targets, so five
       # sets of fatbin objects) adds several more; a stock runner does not have room.
@@ -109,6 +137,8 @@ jobs:
           provenance: false
           build-args: |
             LLAMA_REF=${{ steps.vars.outputs.ref }}
+            CUDA_VERSION=${{ steps.vars.outputs.cuda_version }}
+            UBUNTU=${{ steps.vars.outputs.ubuntu }}
           # :latest is opt-in only. Pinned tags are the product; a moving :latest
           # would defeat the reproducibility the pin exists for.
           tags: |
@@ -128,7 +158,7 @@ jobs:
             echo ""
             echo "llama.cpp pin: \`${{ steps.vars.outputs.ref }}\`"
             echo "CPU backend: portable, one module per x86 level selected at runtime (GGML_NATIVE=OFF, GGML_CPU_ALL_VARIANTS=ON)"
-            echo "CUDA base: \`$(sed -n 's/^ARG CUDA_VERSION=//p' Dockerfile)\` (devel + runtime, same patch level)"
+            echo "CUDA base: \`${{ steps.vars.outputs.cuda_version }}\` on Ubuntu \`${{ steps.vars.outputs.ubuntu }}\` (devel + runtime, same patch level)"
             echo "Arch targets: sm_80 (A100), sm_90 (H100), sm_100 (B200), sm_103 (B300), sm_120a (RTX PRO 6000) -- only sm_120 is Blackwell-optimized in llama.cpp, see README"
             echo "Numerics: \`-use_fast_math\` stripped and verified at build time"
           } >> "$GITHUB_STEP_SUMMARY"

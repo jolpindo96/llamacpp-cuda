@@ -181,7 +181,7 @@ BF16, to price the cache quantization itself.
 
 ## Base image
 
-Both stages use `nvidia/cuda:13.4.2-*-ubuntu24.04` — build on `devel`, runtime on the
+By default, both stages use `nvidia/cuda:13.4.2-*-ubuntu24.04` — build on `devel`, runtime on the
 slim `runtime` tag. Same CUDA patch version on both, so cuBLAS is identical under the
 measurement. Tags up to `3057bb66c` were built on `13.0.3`, the `26394b4e6` tags on
 `13.4.1`; see [Pins](#pins).
@@ -278,6 +278,11 @@ git tag llama-a30273376 && git push origin llama-a30273376
 Or run the workflow manually with a `ref` input. `:latest` is opt-in only — pinned
 tags are the product, and a moving `:latest` would defeat the reproducibility the pin
 exists for.
+
+Select `cuda13.5-u2604` when dispatching the workflow to use the matching
+CUDA 13.5.1 `devel` and `runtime` bases on Ubuntu 26.04. The image is published as
+`<ref>-cuda13.5-u2604`. The conversion venv uses Python 3.14 and the corresponding
+NumPy constraint from llama.cpp's converter requirements.
 
 **Rebuilding an existing pin takes a revision suffix, never an overwrite.** When the
 image changes but the llama.cpp pin does not (a build-flag fix, a bootstrap fix), run

@@ -7,7 +7,7 @@
 # produces are trustworthy, which is why the fast-math gate below is a hard build
 # failure rather than a warning.
 #
-# Base: nvidia/cuda:13.4.2-{devel,runtime}-ubuntu24.04
+# Default base: nvidia/cuda:13.4.2-{devel,runtime}-ubuntu24.04
 #   Build and runtime share the SAME CUDA patch version on purpose: identical
 #   cuBLAS under the measurement. Unlike the ROCm sibling repo (llamacpp-hip),
 #   CUDA publishes a slim runtime tag at the same version, so taking the slim
@@ -43,8 +43,9 @@
 # stage records the CCCL version and refuses DeviceTopK with anything older.
 
 ARG CUDA_VERSION=13.4.2
-ARG BUILD_BASE=nvidia/cuda:${CUDA_VERSION}-devel-ubuntu24.04
-ARG RUNTIME_BASE=nvidia/cuda:${CUDA_VERSION}-runtime-ubuntu24.04
+ARG UBUNTU=24.04
+ARG BUILD_BASE=nvidia/cuda:${CUDA_VERSION}-devel-ubuntu${UBUNTU}
+ARG RUNTIME_BASE=nvidia/cuda:${CUDA_VERSION}-runtime-ubuntu${UBUNTU}
 
 # ---------------------------------------------------------------- build stage
 FROM ${BUILD_BASE} AS build
@@ -268,10 +269,14 @@ RUN set -eu; \
 FROM ${RUNTIME_BASE} AS runtime
 
 ARG LLAMA_REF
+ARG CUDA_VERSION
+ARG UBUNTU
 LABEL org.opencontainers.image.revision="${LLAMA_REF}" \
-      org.opencontainers.image.source="https://github.com/ggml-org/llama.cpp" \
-      org.opencontainers.image.title="llamacpp-cuda" \
-      org.opencontainers.image.description="Pinned llama.cpp CUDA (sm_80/90/100/103/120a) KLD+perplexity image for RunPod A100/H100/B200/B300/RTX PRO 6000"
+       org.opencontainers.image.source="https://github.com/ggml-org/llama.cpp" \
+       org.opencontainers.image.title="llamacpp-cuda" \
+       org.opencontainers.image.description="Pinned llama.cpp CUDA (sm_80/90/100/103/120a) KLD+perplexity image for RunPod A100/H100/B200/B300/RTX PRO 6000" \
+       com.jolpindo.cuda="${CUDA_VERSION}" \
+       com.jolpindo.ubuntu="${UBUNTU}"
 
 # libgomp1 is the price of the slim runtime base: ggml links the GNU OpenMP
 # runtime, which arrives implicitly with the toolchain in -devel but is absent
@@ -296,11 +301,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # ~3GB for the CUDA build. Baked so a fresh pod converts BF16 safetensors
 # immediately instead of pip-installing on the meter.
 #
-# numpy is pinned to match upstream's requirements/*.txt (numpy~=2.2.6), NOT
-# left to `-U`. Upstream bumped to 2.4.6 (#28649) and reverted it within a day
-# (#28654); an unpinned install here would pull exactly the version they backed
-# out of, into the toolchain that produces the BF16 KLD reference. Bump this
-# only when upstream's requirements files bump.
+# Match llama.cpp's converter requirements for each Python version. Ubuntu
+# 24.04 uses Python 3.12 with NumPy 2.2.6; Ubuntu 26.04 uses Python 3.14
+# with NumPy 2.5.4. Keep the version bounds for the BF16 KLD reference.
 #
 # huggingface_hub is capped below 2 and transformers has a floor because pip
 # backtracks instead of failing. huggingface_hub 2.0.0 shipped 2026-09-24; pip
@@ -326,7 +329,9 @@ RUN python3 -m venv /opt/llama/venv \
  && /opt/llama/venv/bin/pip install -q --index-url https://download.pytorch.org/whl/cpu torch \
  && /opt/llama/venv/bin/pip install -q -U \
         "huggingface_hub<2" "transformers>=4.57.6" safetensors \
-        sentencepiece protobuf "numpy~=2.2.6"
+         sentencepiece protobuf \
+         "numpy~=2.2.6; python_version < '3.14'" \
+         "numpy~=2.5.4; python_version >= '3.14'"
 
 COPY --from=build /opt/llama /opt/llama
 
